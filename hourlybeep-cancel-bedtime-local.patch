@@ -1,0 +1,106 @@
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index ba1cc15..65e2434 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -8,6 +8,7 @@ const CROWN_THRESHOLD: number = 20  // px acumulados por passo de 10min
+ @Component
+ struct IndexPage {
+   @State settings: AppSettings = new AppSettings()
++  // Picker drafts. The main screen and beep timer use the committed settings.
+   @State bedStartHour: number = 22
+   @State bedStartMin: number = 0
+   @State bedEndHour: number = 7
+@@ -25,15 +26,38 @@ struct IndexPage {
+ 
+   async aboutToAppear(): Promise<void> {
+     this.settings = await loadSettings(this.context)
+-    const sp = this.settings.bedtimeStart.split(':')
+-    this.bedStartHour = Number(sp[0])
+-    this.bedStartMin  = Math.round(Number(sp[1]) / 10) * 10 % 60
+-    const ep = this.settings.bedtimeEnd.split(':')
+-    this.bedEndHour = Number(ep[0])
+-    this.bedEndMin  = Math.round(Number(ep[1]) / 10) * 10 % 60
+     this.startTimer()
+   }
+ 
++  private openBedtimePicker(isStart: boolean): void {
++    const savedTime = isStart ? this.settings.bedtimeStart : this.settings.bedtimeEnd
++    const parts = savedTime.split(':')
++    const hour = Number(parts[0])
++    const minute = Math.round(Number(parts[1]) / 10) * 10 % 60
++    if (isStart) {
++      this.bedStartHour = hour
++      this.bedStartMin = minute
++      this.showStartPicker = true
++    } else {
++      this.bedEndHour = hour
++      this.bedEndMin = minute
++      this.showEndPicker = true
++    }
++  }
++
++  private async confirmBedtimePicker(isStart: boolean): Promise<void> {
++    if (isStart ? !this.showStartPicker : !this.showEndPicker) return
++    const hour = isStart ? this.bedStartHour : this.bedEndHour
++    const minute = isStart ? this.bedStartMin : this.bedEndMin
++    const value = `${this.pad(hour)}:${this.pad(minute)}`
++    if (isStart) {
++      this.showStartPicker = false
++    } else {
++      this.showEndPicker = false
++    }
++    await this.persist(this.copyWith(isStart ? 'bedtimeStart' : 'bedtimeEnd', value))
++  }
++
+   onBackPress(): boolean {
+     if (this.showStartPicker) { this.showStartPicker = false; return true }
+     if (this.showEndPicker)   { this.showEndPicker   = false; return true }
+@@ -169,18 +193,18 @@ struct IndexPage {
+               Row({ space: 10 }) {
+                 Column({ space: 4 }) {
+                   Text('Start').fontSize(11).fontColor('#888888')
+-                  Button(`${this.pad(this.bedStartHour)}:${this.pad(this.bedStartMin)}`)
++                  Button(this.settings.bedtimeStart)
+                     .fontSize(13).fontColor(Color.White).backgroundColor('#3A3A5C')
+                     .borderRadius(8).width(68).height(36)
+-                    .onClick(() => { this.showStartPicker = true })
++                    .onClick(() => { this.openBedtimePicker(true) })
+                 }
+                 Text('→').fontSize(16).fontColor('#888888')
+                 Column({ space: 4 }) {
+                   Text('End').fontSize(11).fontColor('#888888')
+-                  Button(`${this.pad(this.bedEndHour)}:${this.pad(this.bedEndMin)}`)
++                  Button(this.settings.bedtimeEnd)
+                     .fontSize(13).fontColor(Color.White).backgroundColor('#3A3A5C')
+                     .borderRadius(8).width(68).height(36)
+-                    .onClick(() => { this.showEndPicker = true })
++                    .onClick(() => { this.openBedtimePicker(false) })
+                 }
+               }.justifyContent(FlexAlign.Center)
+             }
+@@ -270,11 +294,7 @@ struct IndexPage {
+               .onClick(() => { this.showStartPicker = false })
+             Button('OK').width('42%').height(34).fontSize(13)
+               .backgroundColor('#4A90E2').borderRadius(10)
+-              .onClick(async () => {
+-                this.showStartPicker = false
+-                await this.persist(this.copyWith('bedtimeStart',
+-                  `${this.pad(this.bedStartHour)}:${this.pad(this.bedStartMin)}`))
+-              })
++              .onClick(async () => { await this.confirmBedtimePicker(true) })
+           }.margin({ bottom: 14 })
+         }
+         .width('100%').height('100%').backgroundColor('#0F0F1A')
+@@ -353,11 +373,7 @@ struct IndexPage {
+               .onClick(() => { this.showEndPicker = false })
+             Button('OK').width('42%').height(34).fontSize(13)
+               .backgroundColor('#4A90E2').borderRadius(10)
+-              .onClick(async () => {
+-                this.showEndPicker = false
+-                await this.persist(this.copyWith('bedtimeEnd',
+-                  `${this.pad(this.bedEndHour)}:${this.pad(this.bedEndMin)}`))
+-              })
++              .onClick(async () => { await this.confirmBedtimePicker(false) })
+           }.margin({ bottom: 14 })
+         }
+         .width('100%').height('100%').backgroundColor('#0F0F1A')

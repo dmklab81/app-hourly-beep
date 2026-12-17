@@ -2,12 +2,13 @@ import common from '@ohos.app.ability.common'
 import { AppSettings, loadSettings, saveSettings } from '../common/Settings'
 import { doBip } from '../service/BipService'
 
-const MINS: number[] = [0, 10, 20, 30, 40, 50]
+const CROWN_THRESHOLD: number = 20  // px acumulados por passo de 10min
 
 @Entry
 @Component
 struct IndexPage {
   @State settings: AppSettings = new AppSettings()
+  // Picker drafts. The main screen and beep timer use the committed settings.
   @State bedStartHour: number = 22
   @State bedStartMin: number = 0
   @State bedEndHour: number = 7
@@ -18,18 +19,43 @@ struct IndexPage {
   private intervalId: number = -1
   private context = getContext(this) as common.UIAbilityContext
   private scroller: Scroller = new Scroller()
-  private startMinScroller: Scroller = new Scroller()
-  private endMinScroller: Scroller = new Scroller()
+  private startCrownScroller: Scroller = new Scroller()
+  private endCrownScroller: Scroller = new Scroller()
+  private startAccum: number = 0
+  private endAccum: number = 0
 
   async aboutToAppear(): Promise<void> {
     this.settings = await loadSettings(this.context)
-    const sp = this.settings.bedtimeStart.split(':')
-    this.bedStartHour = Number(sp[0])
-    this.bedStartMin  = Math.round(Number(sp[1]) / 10) * 10 % 60
-    const ep = this.settings.bedtimeEnd.split(':')
-    this.bedEndHour = Number(ep[0])
-    this.bedEndMin  = Math.round(Number(ep[1]) / 10) * 10 % 60
     this.startTimer()
+  }
+
+  private openBedtimePicker(isStart: boolean): void {
+    const savedTime = isStart ? this.settings.bedtimeStart : this.settings.bedtimeEnd
+    const parts = savedTime.split(':')
+    const hour = Number(parts[0])
+    const minute = Math.round(Number(parts[1]) / 10) * 10 % 60
+    if (isStart) {
+      this.bedStartHour = hour
+      this.bedStartMin = minute
+      this.showStartPicker = true
+    } else {
+      this.bedEndHour = hour
+      this.bedEndMin = minute
+      this.showEndPicker = true
+    }
+  }
+
+  private async confirmBedtimePicker(isStart: boolean): Promise<void> {
+    if (isStart ? !this.showStartPicker : !this.showEndPicker) return
+    const hour = isStart ? this.bedStartHour : this.bedEndHour
+    const minute = isStart ? this.bedStartMin : this.bedEndMin
+    const value = `${this.pad(hour)}:${this.pad(minute)}`
+    if (isStart) {
+      this.showStartPicker = false
+    } else {
+      this.showEndPicker = false
+    }
+    await this.persist(this.copyWith(isStart ? 'bedtimeStart' : 'bedtimeEnd', value))
   }
 
   onBackPress(): boolean {
@@ -71,33 +97,27 @@ struct IndexPage {
 
   private pad(n: number): string { return n < 10 ? `0${n}` : `${n}` }
 
-  // Avança minuto; retorna true se virou a hora
   private incMin(isStart: boolean): void {
     const cur = isStart ? this.bedStartMin : this.bedEndMin
     const next = (cur + 10) % 60
     if (isStart) {
       if (next === 0) this.bedStartHour = (this.bedStartHour + 1) % 24
       this.bedStartMin = next
-      this.startMinScroller.scrollToIndex(next / 10, false)
     } else {
       if (next === 0) this.bedEndHour = (this.bedEndHour + 1) % 24
       this.bedEndMin = next
-      this.endMinScroller.scrollToIndex(next / 10, false)
     }
   }
 
-  // Recua minuto; retorna true se voltou a hora
   private decMin(isStart: boolean): void {
     const cur = isStart ? this.bedStartMin : this.bedEndMin
     const prev = (cur - 10 + 60) % 60
     if (isStart) {
       if (prev === 50) this.bedStartHour = (this.bedStartHour + 23) % 24
       this.bedStartMin = prev
-      this.startMinScroller.scrollToIndex(prev / 10, false)
     } else {
       if (prev === 50) this.bedEndHour = (this.bedEndHour + 23) % 24
       this.bedEndMin = prev
-      this.endMinScroller.scrollToIndex(prev / 10, false)
     }
   }
 
@@ -173,18 +193,18 @@ struct IndexPage {
               Row({ space: 10 }) {
                 Column({ space: 4 }) {
                   Text('Start').fontSize(11).fontColor('#888888')
-                  Button(`${this.pad(this.bedStartHour)}:${this.pad(this.bedStartMin)}`)
+                  Button(this.settings.bedtimeStart)
                     .fontSize(13).fontColor(Color.White).backgroundColor('#3A3A5C')
                     .borderRadius(8).width(68).height(36)
-                    .onClick(() => { this.showStartPicker = true })
+                    .onClick(() => { this.openBedtimePicker(true) })
                 }
                 Text('→').fontSize(16).fontColor('#888888')
                 Column({ space: 4 }) {
                   Text('End').fontSize(11).fontColor('#888888')
-                  Button(`${this.pad(this.bedEndHour)}:${this.pad(this.bedEndMin)}`)
+                  Button(this.settings.bedtimeEnd)
                     .fontSize(13).fontColor(Color.White).backgroundColor('#3A3A5C')
                     .borderRadius(8).width(68).height(36)
-                    .onClick(() => { this.showEndPicker = true })
+                    .onClick(() => { this.openBedtimePicker(false) })
                 }
               }.justifyContent(FlexAlign.Center)
             }
@@ -224,35 +244,43 @@ struct IndexPage {
 
             Text(':').fontSize(34).fontColor('#666688').margin({ bottom: 4 })
 
-            // Minuto (coroa circular)
+            // Minuto — coroa via onScrollFrameBegin
             Column({ space: 4 }) {
               Button('+')
                 .width(50).height(28).fontSize(16).fontColor('#4A90E2')
                 .backgroundColor('#2A2A3C').borderRadius(8)
                 .onClick(() => { this.incMin(true) })
-              List({ scroller: this.startMinScroller, initialIndex: this.bedStartMin / 10 }) {
-                ForEach(MINS, (m: number) => {
-                  ListItem() {
-                    Text(this.pad(m))
-                      .fontSize(34).fontWeight(FontWeight.Bold).fontColor('#4A90E2')
-                      .width(58).height(44).textAlign(TextAlign.Center)
-                  }
-                }, (m: number) => `${m}`)
+
+              // Scroll captura a coroa; offsetRemain:0 impede movimento real
+              Scroll(this.startCrownScroller) {
+                Column() {
+                  Text('').height(150)
+                  Text(this.pad(this.bedStartMin))
+                    .fontSize(34).fontWeight(FontWeight.Bold).fontColor('#4A90E2')
+                    .width(58).textAlign(TextAlign.Center)
+                  Text('').height(150)
+                }
               }
               .width(58).height(44)
               .scrollBar(BarState.Off)
-              .scrollSnapAlign(ScrollSnapAlign.CENTER)
-              .digitalCrownSensitivity(CrownSensitivity.MEDIUM)
               .focusable(true).defaultFocus(true)
-              .onScrollIndex((first: number) => {
-                const newMin = MINS[first]
-                if (this.bedStartMin === 50 && newMin === 0) {
-                  this.bedStartHour = (this.bedStartHour + 1) % 24
-                } else if (this.bedStartMin === 0 && newMin === 50) {
-                  this.bedStartHour = (this.bedStartHour + 23) % 24
-                }
-                this.bedStartMin = newMin
+              .digitalCrownSensitivity(CrownSensitivity.MEDIUM)
+              .onAppear(() => {
+                this.startAccum = 0
+                this.startCrownScroller.scrollTo({ xOffset: 0, yOffset: 150 })
               })
+              .onScrollFrameBegin((offset: number) => {
+                this.startAccum += offset
+                if (this.startAccum >= CROWN_THRESHOLD) {
+                  this.startAccum -= CROWN_THRESHOLD
+                  this.incMin(true)
+                } else if (this.startAccum <= -CROWN_THRESHOLD) {
+                  this.startAccum += CROWN_THRESHOLD
+                  this.decMin(true)
+                }
+                return { offsetRemain: 0 }
+              })
+
               Button('-')
                 .width(50).height(28).fontSize(16).fontColor('#4A90E2')
                 .backgroundColor('#2A2A3C').borderRadius(8)
@@ -266,11 +294,7 @@ struct IndexPage {
               .onClick(() => { this.showStartPicker = false })
             Button('OK').width('42%').height(34).fontSize(13)
               .backgroundColor('#4A90E2').borderRadius(10)
-              .onClick(async () => {
-                this.showStartPicker = false
-                await this.persist(this.copyWith('bedtimeStart',
-                  `${this.pad(this.bedStartHour)}:${this.pad(this.bedStartMin)}`))
-              })
+              .onClick(async () => { await this.confirmBedtimePicker(true) })
           }.margin({ bottom: 14 })
         }
         .width('100%').height('100%').backgroundColor('#0F0F1A')
@@ -300,35 +324,42 @@ struct IndexPage {
 
             Text(':').fontSize(34).fontColor('#666688').margin({ bottom: 4 })
 
-            // Minuto (coroa circular)
+            // Minuto — coroa via onScrollFrameBegin
             Column({ space: 4 }) {
               Button('+')
                 .width(50).height(28).fontSize(16).fontColor('#4A90E2')
                 .backgroundColor('#2A2A3C').borderRadius(8)
                 .onClick(() => { this.incMin(false) })
-              List({ scroller: this.endMinScroller, initialIndex: this.bedEndMin / 10 }) {
-                ForEach(MINS, (m: number) => {
-                  ListItem() {
-                    Text(this.pad(m))
-                      .fontSize(34).fontWeight(FontWeight.Bold).fontColor('#4A90E2')
-                      .width(58).height(44).textAlign(TextAlign.Center)
-                  }
-                }, (m: number) => `${m}`)
+
+              Scroll(this.endCrownScroller) {
+                Column() {
+                  Text('').height(150)
+                  Text(this.pad(this.bedEndMin))
+                    .fontSize(34).fontWeight(FontWeight.Bold).fontColor('#4A90E2')
+                    .width(58).textAlign(TextAlign.Center)
+                  Text('').height(150)
+                }
               }
               .width(58).height(44)
               .scrollBar(BarState.Off)
-              .scrollSnapAlign(ScrollSnapAlign.CENTER)
-              .digitalCrownSensitivity(CrownSensitivity.MEDIUM)
               .focusable(true).defaultFocus(true)
-              .onScrollIndex((first: number) => {
-                const newMin = MINS[first]
-                if (this.bedEndMin === 50 && newMin === 0) {
-                  this.bedEndHour = (this.bedEndHour + 1) % 24
-                } else if (this.bedEndMin === 0 && newMin === 50) {
-                  this.bedEndHour = (this.bedEndHour + 23) % 24
-                }
-                this.bedEndMin = newMin
+              .digitalCrownSensitivity(CrownSensitivity.MEDIUM)
+              .onAppear(() => {
+                this.endAccum = 0
+                this.endCrownScroller.scrollTo({ xOffset: 0, yOffset: 150 })
               })
+              .onScrollFrameBegin((offset: number) => {
+                this.endAccum += offset
+                if (this.endAccum >= CROWN_THRESHOLD) {
+                  this.endAccum -= CROWN_THRESHOLD
+                  this.incMin(false)
+                } else if (this.endAccum <= -CROWN_THRESHOLD) {
+                  this.endAccum += CROWN_THRESHOLD
+                  this.decMin(false)
+                }
+                return { offsetRemain: 0 }
+              })
+
               Button('-')
                 .width(50).height(28).fontSize(16).fontColor('#4A90E2')
                 .backgroundColor('#2A2A3C').borderRadius(8)
@@ -342,11 +373,7 @@ struct IndexPage {
               .onClick(() => { this.showEndPicker = false })
             Button('OK').width('42%').height(34).fontSize(13)
               .backgroundColor('#4A90E2').borderRadius(10)
-              .onClick(async () => {
-                this.showEndPicker = false
-                await this.persist(this.copyWith('bedtimeEnd',
-                  `${this.pad(this.bedEndHour)}:${this.pad(this.bedEndMin)}`))
-              })
+              .onClick(async () => { await this.confirmBedtimePicker(false) })
           }.margin({ bottom: 14 })
         }
         .width('100%').height('100%').backgroundColor('#0F0F1A')
